@@ -81,7 +81,11 @@ data class Strings(
     val contrast: String,
     val saturation: String,
     val warmth: String,
-    val free: String
+    val free: String,
+    val filterTool: String,
+    val strength: String,
+    val compare: String,
+    val filterNames: List<String>
 )
 
 val FaStrings = Strings(
@@ -124,7 +128,11 @@ val FaStrings = Strings(
     contrast = "کنتراست",
     saturation = "اشباع رنگ",
     warmth = "دمای رنگ",
-    free = "آزاد"
+    free = "آزاد",
+    filterTool = "فیلتر",
+    strength = "شدت",
+    compare = "نگه دارید: قبل",
+    filterNames = listOf("اصلی", "زنده", "گرم", "سرد", "سیاه‌وسفید", "قدیمی", "سینمایی", "HDR", "محو")
 )
 
 val EnStrings = Strings(
@@ -167,5 +175,9 @@ val EnStrings = Strings(
     contrast = "Contrast",
     saturation = "Saturation",
     warmth = "Warmth",
-    free = "Free"
+    free = "Free",
+    filterTool = "Filter",
+    strength = "Strength",
+    compare = "Hold: before",
+    filterNames = listOf("Original", "Vivid", "Warm", "Cool", "B&W", "Vintage", "Cinematic", "HDR", "Fade")
 )

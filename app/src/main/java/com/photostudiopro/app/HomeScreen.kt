@@ -81,7 +81,7 @@ fun HomeScreen(s: Strings, onStartEdit: () -> Unit, onSoon: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 HeroCard(s, onStartEdit)
                 Spacer(Modifier.height(16.dp))
-                FeatureGrid(s, onSoon)
+                FeatureGrid(s, onStartEdit, onSoon)
                 Spacer(Modifier.height(18.dp))
                 RecentRow(s, onSoon)
                 Spacer(Modifier.height(16.dp))
@@ -205,16 +205,17 @@ private data class Feature(
     val title: String,
     val sub: String,
     val icon: ImageVector,
-    val tint: Color
+    val tint: Color,
+    val onClick: () -> Unit
 )
 
 @Composable
-private fun FeatureGrid(s: Strings, onSoon: () -> Unit) {
+private fun FeatureGrid(s: Strings, onStartEdit: () -> Unit, onSoon: () -> Unit) {
     val items = listOf(
-        Feature(s.filters, s.filtersSub, Icons.Filled.AutoFixHigh, Neon.Violet),
-        Feature(s.advanced, s.advancedSub, Icons.Filled.Tune, Neon.Blue),
-        Feature(s.beauty, s.beautySub, Icons.Filled.Face, Neon.Pink),
-        Feature(s.templates, s.templatesSub, Icons.Filled.GridView, Neon.Lilac)
+        Feature(s.filters, s.filtersSub, Icons.Filled.AutoFixHigh, Neon.Violet, onStartEdit),
+        Feature(s.advanced, s.advancedSub, Icons.Filled.Tune, Neon.Blue, onStartEdit),
+        Feature(s.beauty, s.beautySub, Icons.Filled.Face, Neon.Pink, onSoon),
+        Feature(s.templates, s.templatesSub, Icons.Filled.GridView, Neon.Lilac, onSoon)
     )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items.chunked(2).forEach { pair ->
@@ -222,15 +223,15 @@ private fun FeatureGrid(s: Strings, onSoon: () -> Unit) {
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                pair.forEach { f -> FeatureCard(f, Modifier.weight(1f).fillMaxHeight(), onSoon) }
+                pair.forEach { f -> FeatureCard(f, Modifier.weight(1f).fillMaxHeight()) }
             }
         }
     }
 }
 
 @Composable
-private fun FeatureCard(f: Feature, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.glass().clickable(onClick = onClick).padding(14.dp)) {
+private fun FeatureCard(f: Feature, modifier: Modifier) {
+    Box(modifier.glass().clickable(onClick = f.onClick).padding(14.dp)) {
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,

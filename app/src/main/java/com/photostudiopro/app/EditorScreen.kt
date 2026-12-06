@@ -20,8 +20,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.RotateLeft
@@ -69,6 +73,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,6 +114,9 @@ sealed class EditOp {
         val isZero: Boolean
             get() = brightness == 0 && contrast == 0 && saturation == 0 && warmth == 0
     }
+
+    /** فیلتر آماده؛ id شمارهٔ فیلتر (۰ = بدون فیلتر) و strength بین ۰ تا ۱۰۰ */
+    data class Filter(val id: Int, val strength: Int) : EditOp()
 }
 
 object ImageIO {
@@ -213,6 +221,7 @@ object ImageIO {
                     bmp = Bitmap.createBitmap(bmp, x, y, w, h)
                 }
                 is EditOp.Adjust -> Unit
+                is EditOp.Filter -> Unit
             }
         }
         flush()
@@ -249,12 +258,23 @@ object ImageIO {
         return cm
     }
 
-    /** تنظیمات رنگ را روی خودِ عکس اعمال می‌کند (برای ذخیره). */
-    fun applyAdjust(src: Bitmap, a: EditOp.Adjust?): Bitmap {
-        if (a == null || a.isZero) return src
+    /** ماتریس نهایی رنگ = فیلتر + تنظیمات رنگ (اگر هیچ‌کدام نبود null) */
+    fun finalMatrix(f: EditOp.Filter?, a: EditOp.Adjust?): ColorMatrix? {
+        val hasFilter = f != null && f.id != 0 && f.strength > 0
+        val hasAdjust = a != null && !a.isZero
+        if (!hasFilter && !hasAdjust) return null
+        val cm = ColorMatrix()
+        if (f != null && hasFilter) cm.postConcat(Filters.blended(f.id, f.strength))
+        if (a != null && hasAdjust) cm.postConcat(colorMatrixFor(a))
+        return cm
+    }
+
+    /** ماتریس رنگ را روی خودِ عکس اعمال می‌کند (برای ذخیره). */
+    fun applyColor(src: Bitmap, cm: ColorMatrix?): Bitmap {
+        if (cm == null) return src
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        paint.colorFilter = ColorMatrixColorFilter(colorMatrixFor(a))
+        paint.colorFilter = ColorMatrixColorFilter(cm)
         AndroidCanvas(out).drawBitmap(src, 0f, 0f, paint)
         return out
     }
@@ -288,12 +308,76 @@ object ImageIO {
     }
 }
 
-private enum class ToolMode { None, Crop, Adjust }
+/** فیلترهای آماده (هر فیلتر یک ماتریس رنگ است؛ شدت با ترکیب با حالت اصلی تنظیم می‌شود) */
+object Filters {
+    const val COUNT = 9
+
+    private fun sat(s: Float) = ColorMatrix().apply { setSaturation(s) }
+
+    private fun con(c: Float, b: Float = 0f): ColorMatrix {
+        val t = 128f * (1f - c) + b
+        return ColorMatrix(
+            floatArrayOf(
+                c, 0f, 0f, 0f, t,
+                0f, c, 0f, 0f, t,
+                0f, 0f, c, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    }
+
+    private fun tint(r: Float, g: Float, b: Float) = ColorMatrix(
+        floatArrayOf(
+            1f, 0f, 0f, 0f, r,
+            0f, 1f, 0f, 0f, g,
+            0f, 0f, 1f, 0f, b,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun chain(vararg ms: ColorMatrix): ColorMatrix {
+        val out = ColorMatrix()
+        ms.forEach { out.postConcat(it) }
+        return out
+    }
+
+    private val sepia = ColorMatrix(
+        floatArrayOf(
+            0.393f, 0.769f, 0.189f, 0f, 0f,
+            0.349f, 0.686f, 0.168f, 0f, 0f,
+            0.272f, 0.534f, 0.131f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    fun matrix(id: Int): ColorMatrix = when (id) {
+        1 -> chain(sat(1.45f), con(1.12f))
+        2 -> chain(sat(1.1f), tint(18f, 6f, -22f), con(1.05f))
+        3 -> chain(sat(1.05f), tint(-18f, 0f, 22f), con(1.05f))
+        4 -> chain(sat(0f), con(1.2f, 4f))
+        5 -> chain(sepia, con(0.88f, 12f), tint(6f, 0f, -6f))
+        6 -> chain(sat(0.88f), con(1.2f), tint(8f, 0f, 14f))
+        7 -> chain(sat(1.35f), con(1.3f, -6f))
+        8 -> chain(sat(0.8f), con(0.82f, 22f))
+        else -> ColorMatrix()
+    }
+
+    /** ترکیب خطی بین «بدون فیلتر» و فیلتر کامل، با شدت ۰ تا ۱۰۰ */
+    fun blended(id: Int, strength: Int): ColorMatrix {
+        val a = ColorMatrix().array
+        val b = matrix(id).array
+        val k = strength.coerceIn(0, 100) / 100f
+        return ColorMatrix(FloatArray(20) { a[it] + (b[it] - a[it]) * k })
+    }
+}
+
+private enum class ToolMode { None, Crop, Adjust, Filter }
 
 private data class CropRect(val l: Float, val t: Float, val r: Float, val b: Float)
 
 private val FullCrop = CropRect(0f, 0f, 1f, 1f)
 private val ZeroAdjust = EditOp.Adjust(0, 0, 0, 0)
+private val FilterNone = EditOp.Filter(0, 100)
 
 /** مستطیلی که عکس (با حالت Fit) داخل کادر اشغال می‌کند */
 private fun fitRect(boxW: Float, boxH: Float, iw: Int, ih: Int): Rect {
@@ -317,15 +401,22 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
     var crop by remember { mutableStateOf(FullCrop) }
     var ratio by remember { mutableStateOf<Float?>(null) }
     var tempAdjust by remember { mutableStateOf(ZeroAdjust) }
+    var tempFilter by remember { mutableStateOf(FilterNone) }
+    var showOriginal by remember { mutableStateOf(false) }
 
     val current = remember(original, ops) { ImageIO.applyOps(original, ops) }
     val shown = remember(current) { current.asImageBitmap() }
     val committedAdjust = remember(ops) { ops.lastOrNull { it is EditOp.Adjust } as? EditOp.Adjust }
+    val committedFilter = remember(ops) { ops.lastOrNull { it is EditOp.Filter } as? EditOp.Filter }
     val previewAdjust = if (mode == ToolMode.Adjust) tempAdjust else committedAdjust
-    val colorFilter = remember(previewAdjust) {
-        previewAdjust?.let {
-            ColorFilter.colorMatrix(ComposeColorMatrix(ImageIO.colorMatrixFor(it).array))
-        }
+    val previewFilter = if (mode == ToolMode.Filter) tempFilter else committedFilter
+    val effectMatrix = remember(previewFilter, previewAdjust) {
+        ImageIO.finalMatrix(previewFilter, previewAdjust)
+    }
+    val hasEffect = effectMatrix != null
+    val colorFilter = remember(effectMatrix, showOriginal) {
+        if (showOriginal) null
+        else effectMatrix?.let { ColorFilter.colorMatrix(ComposeColorMatrix(it.array)) }
     }
     val idle = mode == ToolMode.None
 
@@ -345,7 +436,10 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
         saving = true
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                ImageIO.saveToGallery(context, ImageIO.applyAdjust(current, committedAdjust))
+                ImageIO.saveToGallery(
+                    context,
+                    ImageIO.applyColor(current, ImageIO.finalMatrix(committedFilter, committedAdjust))
+                )
             }
             saving = false
             toast(if (ok) s.saved else s.saveFailed)
@@ -461,6 +555,28 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                     colorFilter = colorFilter,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (hasEffect && mode != ToolMode.Crop) {
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x99000000))
+                            .pointerInput(Unit) {
+                                detectTapGestures(onPress = {
+                                    showOriginal = true
+                                    tryAwaitRelease()
+                                    showOriginal = false
+                                })
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Compare, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.compare, color = Color.White, fontSize = 12.sp)
+                    }
+                }
                 if (mode == ToolMode.Crop) {
                     Canvas(
                         Modifier
@@ -533,21 +649,26 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .glass(24.dp)
+                            .horizontalScroll(rememberScrollState())
                             .padding(vertical = 8.dp)
                     ) {
-                        ToolButton(Icons.Filled.Crop, s.crop, Modifier.weight(1f)) {
+                        ToolButton(Icons.Filled.Crop, s.crop, Modifier.width(72.dp)) {
                             crop = FullCrop
                             ratio = null
                             mode = ToolMode.Crop
                         }
-                        ToolButton(Icons.Filled.Tune, s.adjust, Modifier.weight(1f)) {
+                        ToolButton(Icons.Filled.Tune, s.adjust, Modifier.width(72.dp)) {
                             tempAdjust = committedAdjust ?: ZeroAdjust
                             mode = ToolMode.Adjust
                         }
-                        ToolButton(Icons.Filled.RotateLeft, s.rotateLeft, Modifier.weight(1f)) { addOp(EditOp.RotateLeft) }
-                        ToolButton(Icons.Filled.RotateRight, s.rotateRight, Modifier.weight(1f)) { addOp(EditOp.RotateRight) }
-                        ToolButton(Icons.Filled.Flip, s.flipH, Modifier.weight(1f)) { addOp(EditOp.FlipH) }
-                        ToolButton(Icons.Filled.Flip, s.flipV, Modifier.weight(1f), 90f) { addOp(EditOp.FlipV) }
+                        ToolButton(Icons.Filled.AutoFixHigh, s.filterTool, Modifier.width(72.dp)) {
+                            tempFilter = committedFilter ?: FilterNone
+                            mode = ToolMode.Filter
+                        }
+                        ToolButton(Icons.Filled.RotateLeft, s.rotateLeft, Modifier.width(72.dp)) { addOp(EditOp.RotateLeft) }
+                        ToolButton(Icons.Filled.RotateRight, s.rotateRight, Modifier.width(72.dp)) { addOp(EditOp.RotateRight) }
+                        ToolButton(Icons.Filled.Flip, s.flipH, Modifier.width(72.dp)) { addOp(EditOp.FlipH) }
+                        ToolButton(Icons.Filled.Flip, s.flipV, Modifier.width(72.dp), 90f) { addOp(EditOp.FlipV) }
                     }
                 }
 
@@ -582,6 +703,13 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                             if (changed) addOp(EditOp.Crop(c.l, c.t, c.r, c.b))
                             mode = ToolMode.None
                         }
+                    }
+                }
+
+                ToolMode.Filter -> {
+                    FilterPanel(s, current, tempFilter, { tempFilter = it }, { mode = ToolMode.None }) {
+                        if (tempFilter != (committedFilter ?: FilterNone)) addOp(tempFilter)
+                        mode = ToolMode.None
                     }
                 }
 
@@ -722,13 +850,13 @@ private fun ActionBar(cancel: String, apply: String, onCancel: () -> Unit, onApp
 }
 
 @Composable
-private fun AdjustRow(label: String, value: Int, onChange: (Int) -> Unit) {
+private fun AdjustRow(label: String, value: Int, min: Float = -100f, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Neon.Text, fontSize = 12.sp, modifier = Modifier.width(78.dp))
         Slider(
             value = value.toFloat(),
             onValueChange = { onChange(it.toInt()) },
-            valueRange = -100f..100f,
+            valueRange = min..100f,
             modifier = Modifier.weight(1f),
             colors = SliderDefaults.colors(
                 thumbColor = Neon.Blue,
@@ -742,6 +870,89 @@ private fun AdjustRow(label: String, value: Int, onChange: (Int) -> Unit) {
             fontSize = 12.sp,
             modifier = Modifier.width(36.dp),
             textAlign = TextAlign.End
+        )
+    }
+}
+
+@Composable
+private fun FilterPanel(
+    s: Strings,
+    current: Bitmap,
+    temp: EditOp.Filter,
+    onTemp: (EditOp.Filter) -> Unit,
+    onCancel: () -> Unit,
+    onApply: () -> Unit
+) {
+    val thumb = remember(current) {
+        val k = 160f / maxOf(current.width, current.height)
+        Bitmap.createScaledBitmap(
+            current,
+            maxOf(1, (current.width * k).toInt()),
+            maxOf(1, (current.height * k).toInt()),
+            true
+        ).asImageBitmap()
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .glass(24.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            for (i in 0 until Filters.COUNT) {
+                val cf = remember(i) {
+                    ColorFilter.colorMatrix(ComposeColorMatrix(Filters.blended(i, 100).array))
+                }
+                FilterThumb(thumb, s.filterNames.getOrElse(i) { "" }, temp.id == i, cf) {
+                    onTemp(temp.copy(id = i))
+                }
+            }
+        }
+        if (temp.id != 0) {
+            AdjustRow(s.strength, temp.strength, 0f) { onTemp(temp.copy(strength = it)) }
+        }
+        ActionBar(s.cancel, s.apply, onCancel, onApply)
+    }
+}
+
+@Composable
+private fun FilterThumb(
+    image: ImageBitmap,
+    name: String,
+    selected: Boolean,
+    filter: ColorFilter,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.clip(shape).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(68.dp)
+                .clip(shape)
+                .border(2.dp, if (selected) Neon.Blue else Color.Transparent, shape)
+        ) {
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                colorFilter = filter,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Text(
+            name,
+            color = if (selected) Neon.Text else Neon.Muted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
 }
