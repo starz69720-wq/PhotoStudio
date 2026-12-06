@@ -58,7 +58,20 @@ data class Strings(
     val navHome: String,
     val navProjects: String,
     val navTools: String,
-    val navSettings: String
+    val navSettings: String,
+    val comingSoon: String,
+    val back: String,
+    val undo: String,
+    val redo: String,
+    val save: String,
+    val saved: String,
+    val saveFailed: String,
+    val permissionNeeded: String,
+    val openFailed: String,
+    val rotateLeft: String,
+    val rotateRight: String,
+    val flipH: String,
+    val flipV: String
 )
 
 val FaStrings = Strings(
@@ -78,7 +91,20 @@ val FaStrings = Strings(
     navHome = "خانه",
     navProjects = "پروژه‌ها",
     navTools = "ابزارها",
-    navSettings = "تنظیمات"
+    navSettings = "تنظیمات",
+    comingSoon = "این بخش به‌زودی اضافه می‌شود",
+    back = "بازگشت",
+    undo = "بازگردانی",
+    redo = "تکرار",
+    save = "ذخیره",
+    saved = "در گالری ذخیره شد",
+    saveFailed = "ذخیره نشد",
+    permissionNeeded = "برای ذخیره، اجازهٔ دسترسی لازم است",
+    openFailed = "باز کردن عکس ممکن نشد",
+    rotateLeft = "چرخش چپ",
+    rotateRight = "چرخش راست",
+    flipH = "آینه افقی",
+    flipV = "آینه عمودی"
 )
 
 val EnStrings = Strings(
@@ -98,5 +124,18 @@ val EnStrings = Strings(
     navHome = "Home",
     navProjects = "Projects",
     navTools = "Tools",
-    navSettings = "Settings"
+    navSettings = "Settings",
+    comingSoon = "This part is coming soon",
+    back = "Back",
+    undo = "Undo",
+    redo = "Redo",
+    save = "Save",
+    saved = "Saved to gallery",
+    saveFailed = "Could not save",
+    permissionNeeded = "Storage permission is needed to save",
+    openFailed = "Could not open the photo",
+    rotateLeft = "Rotate left",
+    rotateRight = "Rotate right",
+    flipH = "Flip horizontal",
+    flipV = "Flip vertical"
 )

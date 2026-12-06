@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun HomeScreen(s: Strings) {
+fun HomeScreen(s: Strings, onStartEdit: () -> Unit, onSoon: () -> Unit) {
     var tab by remember { mutableStateOf(0) }
 
     Box(
@@ -77,27 +77,27 @@ fun HomeScreen(s: Strings) {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
             ) {
-                TopBar()
+                TopBar(onSoon)
                 Spacer(Modifier.height(14.dp))
-                HeroCard(s)
+                HeroCard(s, onStartEdit)
                 Spacer(Modifier.height(16.dp))
-                FeatureGrid(s)
+                FeatureGrid(s, onSoon)
                 Spacer(Modifier.height(18.dp))
-                RecentRow(s)
+                RecentRow(s, onSoon)
                 Spacer(Modifier.height(16.dp))
             }
-            BottomBar(s, tab) { tab = it }
+            BottomBar(s, tab, onStartEdit) { if (it == 0) tab = 0 else onSoon() }
         }
     }
 }
 
 @Composable
-private fun TopBar() {
+private fun TopBar(onSoon: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RoundIcon(Icons.Filled.WorkspacePremium, Neon.Gold)
+        RoundIcon(Icons.Filled.WorkspacePremium, Neon.Gold, onSoon)
         Text(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = Neon.Text)) { append("PHOTO STUDIO ") }
@@ -109,14 +109,14 @@ private fun TopBar() {
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 1.sp
         )
-        RoundIcon(Icons.Filled.Settings, Neon.Text)
+        RoundIcon(Icons.Filled.Settings, Neon.Text, onSoon)
     }
 }
 
 @Composable
-private fun RoundIcon(icon: ImageVector, tint: Color) {
+private fun RoundIcon(icon: ImageVector, tint: Color, onClick: () -> Unit) {
     Box(
-        Modifier.size(42.dp).glass(21.dp).clickable { },
+        Modifier.size(42.dp).glass(21.dp).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
@@ -124,7 +124,7 @@ private fun RoundIcon(icon: ImageVector, tint: Color) {
 }
 
 @Composable
-private fun HeroCard(s: Strings) {
+private fun HeroCard(s: Strings, onStartEdit: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
     Box(
         Modifier
@@ -184,7 +184,7 @@ private fun HeroCard(s: Strings) {
                     .background(
                         Brush.horizontalGradient(listOf(Neon.Indigo, Neon.Violet, Neon.Blue))
                     )
-                    .clickable { }
+                    .clickable(onClick = onStartEdit)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -209,7 +209,7 @@ private data class Feature(
 )
 
 @Composable
-private fun FeatureGrid(s: Strings) {
+private fun FeatureGrid(s: Strings, onSoon: () -> Unit) {
     val items = listOf(
         Feature(s.filters, s.filtersSub, Icons.Filled.AutoFixHigh, Neon.Violet),
         Feature(s.advanced, s.advancedSub, Icons.Filled.Tune, Neon.Blue),
@@ -222,15 +222,15 @@ private fun FeatureGrid(s: Strings) {
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                pair.forEach { f -> FeatureCard(f, Modifier.weight(1f).fillMaxHeight()) }
+                pair.forEach { f -> FeatureCard(f, Modifier.weight(1f).fillMaxHeight(), onSoon) }
             }
         }
     }
 }
 
 @Composable
-private fun FeatureCard(f: Feature, modifier: Modifier) {
-    Box(modifier.glass().clickable { }.padding(14.dp)) {
+private fun FeatureCard(f: Feature, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.glass().clickable(onClick = onClick).padding(14.dp)) {
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -256,7 +256,7 @@ private fun FeatureCard(f: Feature, modifier: Modifier) {
 }
 
 @Composable
-private fun RecentRow(s: Strings) {
+private fun RecentRow(s: Strings, onSoon: () -> Unit) {
     // فعلاً رنگ‌های نمایشی؛ بعداً با عکس‌های واقعی پروژه‌ها عوض می‌شود.
     val thumbs = listOf(
         Color(0xFF3B2A8F) to Color(0xFFEC4899),
@@ -277,7 +277,7 @@ private fun RecentRow(s: Strings) {
                 s.seeAll,
                 color = Neon.Lilac,
                 fontSize = 13.sp,
-                modifier = Modifier.clickable { }
+                modifier = Modifier.clickable(onClick = onSoon)
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -291,7 +291,7 @@ private fun RecentRow(s: Strings) {
                         .clip(shape)
                         .background(Brush.verticalGradient(listOf(a, b)))
                         .border(1.dp, NeonBorder, shape)
-                        .clickable { }
+                        .clickable(onClick = onSoon)
                 )
             }
         }
@@ -299,7 +299,7 @@ private fun RecentRow(s: Strings) {
 }
 
 @Composable
-private fun BottomBar(s: Strings, selected: Int, onSelect: (Int) -> Unit) {
+private fun BottomBar(s: Strings, selected: Int, onAdd: () -> Unit, onSelect: (Int) -> Unit) {
     val shape = RoundedCornerShape(28.dp)
     Row(
         Modifier
@@ -320,7 +320,7 @@ private fun BottomBar(s: Strings, selected: Int, onSelect: (Int) -> Unit) {
                     .shadow(14.dp, CircleShape, ambientColor = Neon.Violet, spotColor = Neon.Violet)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(Neon.Indigo, Neon.Violet)))
-                    .clickable { },
+                    .clickable(onClick = onAdd),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))

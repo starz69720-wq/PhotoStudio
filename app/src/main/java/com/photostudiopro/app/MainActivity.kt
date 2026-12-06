@@ -1,10 +1,15 @@
 package com.photostudiopro.app
 
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -26,11 +32,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -40,6 +49,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * true  = هر بار که برنامه باز می‌شود زبان را بپرسد
@@ -70,31 +82,80 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** مراحل: ۰ = اسپلش ستاره، ۱ = انتخاب زبان، ۲ = صفحهٔ اصلی */
+/** مراحل: ۰ = اسپلش، ۱ = انتخاب زبان، ۲ = صفحهٔ اصلی (یا ویرایشگر وقتی عکسی باز است) */
 @Composable
 fun PhotoStudioRoot(savedLang: String?, onSaveLang: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var stage by rememberSaveable { mutableStateOf(0) }
     var lang by rememberSaveable { mutableStateOf(savedLang ?: "fa") }
+    var editorBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var loading by remember { mutableStateOf(false) }
 
     val strings = if (lang == "fa") FaStrings else EnStrings
     val direction = if (lang == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr
 
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            loading = true
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) { ImageIO.load(context, uri) }
+                loading = false
+                if (bmp != null) {
+                    editorBitmap = bmp
+                } else {
+                    Toast.makeText(context, strings.openFailed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
-        Crossfade(targetState = stage, animationSpec = tween(700), label = "stage") { current ->
-            when (current) {
-                0 -> StarSplash(
-                    onFinished = {
-                        stage = if (savedLang != null && !ALWAYS_ASK_LANGUAGE) 2 else 1
+        Box(Modifier.fillMaxSize()) {
+            Crossfade(targetState = stage, animationSpec = tween(700), label = "stage") { current ->
+                when (current) {
+                    0 -> StarSplash(
+                        onFinished = {
+                            stage = if (savedLang != null && !ALWAYS_ASK_LANGUAGE) 2 else 1
+                        }
+                    )
+                    1 -> LanguageScreen(
+                        onPick = { code ->
+                            lang = code
+                            onSaveLang(code)
+                            stage = 2
+                        }
+                    )
+                    else -> {
+                        val bmp = editorBitmap
+                        if (bmp == null) {
+                            HomeScreen(
+                                s = strings,
+                                onStartEdit = {
+                                    picker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onSoon = {
+                                    Toast.makeText(context, strings.comingSoon, Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        } else {
+                            EditorScreen(strings, bmp, onBack = { editorBitmap = null })
+                        }
                     }
-                )
-                1 -> LanguageScreen(
-                    onPick = { code ->
-                        lang = code
-                        onSaveLang(code)
-                        stage = 2
-                    }
-                )
-                else -> HomeScreen(strings)
+                }
+            }
+            if (loading) {
+                Box(
+                    Modifier.fillMaxSize().background(Neon.Bg0.copy(alpha = 0.6f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Neon.Blue)
+                }
             }
         }
     }
@@ -102,7 +163,6 @@ fun PhotoStudioRoot(savedLang: String?, onSaveLang: (String) -> Unit) {
 
 @Composable
 fun LanguageScreen(onPick: (String) -> Unit) {
-    // این صفحه همیشه چپ‌به‌راست است تا هر دو گزینه ثابت بمانند
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             Modifier
