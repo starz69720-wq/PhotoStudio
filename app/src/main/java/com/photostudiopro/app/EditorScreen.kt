@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -14,9 +17,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,18 +35,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,10 +63,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -64,12 +81,35 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
+import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.graphics.Canvas as AndroidCanvas
+import androidx.compose.ui.graphics.ColorMatrix as ComposeColorMatrix
 
 /** عملیات ویرایش. تاریخچه فقط لیستی از این عملیات است (سبک و بدون مصرف زیاد حافظه). */
-enum class EditOp { ROTATE_LEFT, ROTATE_RIGHT, FLIP_H, FLIP_V }
+sealed class EditOp {
+    data object RotateLeft : EditOp()
+    data object RotateRight : EditOp()
+    data object FlipH : EditOp()
+    data object FlipV : EditOp()
+
+    /** برش؛ مقادیر نسبت (۰ تا ۱) به عکسِ همان لحظه هستند */
+    data class Crop(val l: Float, val t: Float, val r: Float, val b: Float) : EditOp()
+
+    /** تنظیمات رنگ؛ هر مقدار بین -100 تا 100 */
+    data class Adjust(
+        val brightness: Int,
+        val contrast: Int,
+        val saturation: Int,
+        val warmth: Int
+    ) : EditOp() {
+        val isZero: Boolean
+            get() = brightness == 0 && contrast == 0 && saturation == 0 && warmth == 0
+    }
+}
 
 object ImageIO {
     private const val MAX_SIDE = 2560
@@ -128,7 +168,10 @@ object ImageIO {
             if (side > MAX_SIDE) {
                 val k = MAX_SIDE.toFloat() / side
                 val scaled = Bitmap.createScaledBitmap(
-                    bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true
+                    bmp,
+                    (bmp.width * k).toInt().coerceAtLeast(1),
+                    (bmp.height * k).toInt().coerceAtLeast(1),
+                    true
                 )
                 if (scaled !== bmp) bmp.recycle()
                 bmp = scaled
@@ -141,19 +184,79 @@ object ImageIO {
         }
     }
 
-    /** همهٔ چرخش‌ها و آینه‌ها را با یک ماتریس روی عکس اصلی اعمال می‌کند. */
+    /** چرخش، آینه و برش را به ترتیب روی عکس اصلی اعمال می‌کند (تنظیمات رنگ جدا اعمال می‌شود). */
     fun applyOps(src: Bitmap, ops: List<EditOp>): Bitmap {
-        if (ops.isEmpty()) return src
+        var bmp = src
         val m = Matrix()
-        ops.forEach {
-            when (it) {
-                EditOp.ROTATE_LEFT -> m.postRotate(-90f)
-                EditOp.ROTATE_RIGHT -> m.postRotate(90f)
-                EditOp.FLIP_H -> m.postScale(-1f, 1f)
-                EditOp.FLIP_V -> m.postScale(1f, -1f)
+        var pending = false
+
+        fun flush() {
+            if (pending) {
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                m.reset()
+                pending = false
             }
         }
-        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+
+        for (op in ops) {
+            when (op) {
+                is EditOp.RotateLeft -> { m.postRotate(-90f); pending = true }
+                is EditOp.RotateRight -> { m.postRotate(90f); pending = true }
+                is EditOp.FlipH -> { m.postScale(-1f, 1f); pending = true }
+                is EditOp.FlipV -> { m.postScale(1f, -1f); pending = true }
+                is EditOp.Crop -> {
+                    flush()
+                    val x = (op.l * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+                    val y = (op.t * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+                    val w = ((op.r - op.l) * bmp.width).toInt().coerceIn(1, bmp.width - x)
+                    val h = ((op.b - op.t) * bmp.height).toInt().coerceIn(1, bmp.height - y)
+                    bmp = Bitmap.createBitmap(bmp, x, y, w, h)
+                }
+                is EditOp.Adjust -> Unit
+            }
+        }
+        flush()
+        return bmp
+    }
+
+    /** ماتریس رنگ: روشنایی، کنتراست، اشباع و دمای رنگ */
+    fun colorMatrixFor(a: EditOp.Adjust): ColorMatrix {
+        val cm = ColorMatrix()
+        cm.setSaturation((1f + a.saturation / 100f).coerceIn(0f, 2f))
+        val s = 1f + a.contrast / 100f * 0.6f
+        val t = 128f * (1f - s) + a.brightness / 100f * 80f
+        cm.postConcat(
+            ColorMatrix(
+                floatArrayOf(
+                    s, 0f, 0f, 0f, t,
+                    0f, s, 0f, 0f, t,
+                    0f, 0f, s, 0f, t,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        val w = a.warmth / 100f * 35f
+        cm.postConcat(
+            ColorMatrix(
+                floatArrayOf(
+                    1f, 0f, 0f, 0f, w,
+                    0f, 1f, 0f, 0f, 0f,
+                    0f, 0f, 1f, 0f, -w,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        return cm
+    }
+
+    /** تنظیمات رنگ را روی خودِ عکس اعمال می‌کند (برای ذخیره). */
+    fun applyAdjust(src: Bitmap, a: EditOp.Adjust?): Bitmap {
+        if (a == null || a.isZero) return src
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        paint.colorFilter = ColorMatrixColorFilter(colorMatrixFor(a))
+        AndroidCanvas(out).drawBitmap(src, 0f, 0f, paint)
+        return out
     }
 
     /** ذخیره در گالری (پوشهٔ Pictures/PhotoStudioPro) با فرمت JPEG. */
@@ -185,6 +288,23 @@ object ImageIO {
     }
 }
 
+private enum class ToolMode { None, Crop, Adjust }
+
+private data class CropRect(val l: Float, val t: Float, val r: Float, val b: Float)
+
+private val FullCrop = CropRect(0f, 0f, 1f, 1f)
+private val ZeroAdjust = EditOp.Adjust(0, 0, 0, 0)
+
+/** مستطیلی که عکس (با حالت Fit) داخل کادر اشغال می‌کند */
+private fun fitRect(boxW: Float, boxH: Float, iw: Int, ih: Int): Rect {
+    val sc = min(boxW / iw, boxH / ih)
+    val dw = iw * sc
+    val dh = ih * sc
+    val l = (boxW - dw) / 2f
+    val t = (boxH - dh) / 2f
+    return Rect(l, t, l + dw, t + dh)
+}
+
 @Composable
 fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -193,11 +313,25 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
     var ops by remember { mutableStateOf(emptyList<EditOp>()) }
     var undone by remember { mutableStateOf(emptyList<EditOp>()) }
     var saving by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(ToolMode.None) }
+    var crop by remember { mutableStateOf(FullCrop) }
+    var ratio by remember { mutableStateOf<Float?>(null) }
+    var tempAdjust by remember { mutableStateOf(ZeroAdjust) }
 
     val current = remember(original, ops) { ImageIO.applyOps(original, ops) }
     val shown = remember(current) { current.asImageBitmap() }
+    val committedAdjust = remember(ops) { ops.lastOrNull { it is EditOp.Adjust } as? EditOp.Adjust }
+    val previewAdjust = if (mode == ToolMode.Adjust) tempAdjust else committedAdjust
+    val colorFilter = remember(previewAdjust) {
+        previewAdjust?.let {
+            ColorFilter.colorMatrix(ComposeColorMatrix(ImageIO.colorMatrixFor(it).array))
+        }
+    }
+    val idle = mode == ToolMode.None
 
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (mode != ToolMode.None) mode = ToolMode.None else onBack()
+    }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 
@@ -210,7 +344,9 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
         if (saving) return
         saving = true
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { ImageIO.saveToGallery(context, current) }
+            val ok = withContext(Dispatchers.IO) {
+                ImageIO.saveToGallery(context, ImageIO.applyAdjust(current, committedAdjust))
+            }
             saving = false
             toast(if (ok) s.saved else s.saveFailed)
         }
@@ -229,6 +365,63 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
         if (needsPermission) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else doSave()
     }
 
+    // ---------- منطق برش ----------
+    fun resizeCrop(ax: Float, ay: Float, mx: Float, my: Float) {
+        val iw = current.width.toFloat()
+        val ih = current.height.toFloat()
+        val minS = 0.08f
+        var w = abs(mx - ax)
+        var h = abs(my - ay)
+        val rt = ratio
+        val maxW = if (mx < ax) ax else 1f - ax
+        val maxH = if (my < ay) ay else 1f - ay
+        if (rt != null) {
+            h = w * iw / (ih * rt)
+            if (h > maxH) { h = maxH; w = h * ih * rt / iw }
+            if (w > maxW) { w = maxW; h = w * iw / (ih * rt) }
+            if (w < minS) { w = minS; h = w * iw / (ih * rt) }
+        } else {
+            w = w.coerceIn(minS, maxOf(minS, maxW))
+            h = h.coerceIn(minS, maxOf(minS, maxH))
+        }
+        val nx = if (mx < ax) ax - w else ax + w
+        val ny = if (my < ay) ay - h else ay + h
+        crop = CropRect(
+            minOf(ax, nx).coerceIn(0f, 1f),
+            minOf(ay, ny).coerceIn(0f, 1f),
+            maxOf(ax, nx).coerceIn(0f, 1f),
+            maxOf(ay, ny).coerceIn(0f, 1f)
+        )
+    }
+
+    // m: 1=بالا-چپ، 2=بالا-راست، 3=پایین-چپ، 4=پایین-راست، 5=جابه‌جایی
+    fun dragCrop(m: Int, dx: Float, dy: Float) {
+        val c = crop
+        if (m == 5) {
+            val w = c.r - c.l
+            val h = c.b - c.t
+            val nl = (c.l + dx).coerceIn(0f, 1f - w)
+            val nt = (c.t + dy).coerceIn(0f, 1f - h)
+            crop = CropRect(nl, nt, nl + w, nt + h)
+            return
+        }
+        val movingX = if (m == 1 || m == 3) c.l else c.r
+        val movingY = if (m == 1 || m == 2) c.t else c.b
+        val ax = if (m == 1 || m == 3) c.r else c.l
+        val ay = if (m == 1 || m == 2) c.b else c.t
+        resizeCrop(ax, ay, (movingX + dx).coerceIn(0f, 1f), (movingY + dy).coerceIn(0f, 1f))
+    }
+
+    fun setRatio(rt: Float?) {
+        ratio = rt
+        if (rt != null) {
+            val ia = current.width.toFloat() / current.height
+            val w = if (rt >= ia) 1f else rt / ia
+            val h = if (rt >= ia) ia / rt else 1f
+            crop = CropRect((1f - w) / 2f, (1f - h) / 2f, (1f + w) / 2f, (1f + h) / 2f)
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -242,15 +435,15 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
             ) {
                 RoundButton(Icons.AutoMirrored.Filled.ArrowBack, s.back, true) { onBack() }
                 Spacer(Modifier.weight(1f))
-                RoundButton(Icons.AutoMirrored.Filled.Undo, s.undo, ops.isNotEmpty()) {
+                RoundButton(Icons.AutoMirrored.Filled.Undo, s.undo, idle && ops.isNotEmpty()) {
                     undone = undone + ops.last()
                     ops = ops.dropLast(1)
                 }
-                RoundButton(Icons.AutoMirrored.Filled.Redo, s.redo, undone.isNotEmpty()) {
+                RoundButton(Icons.AutoMirrored.Filled.Redo, s.redo, idle && undone.isNotEmpty()) {
                     ops = ops + undone.last()
                     undone = undone.dropLast(1)
                 }
-                SaveButton(s.save, saving) { onSaveClick() }
+                SaveButton(s.save, saving, idle) { onSaveClick() }
             }
 
             Box(
@@ -258,28 +451,168 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .glass(20.dp),
-                contentAlignment = Alignment.Center
+                    .glass(20.dp)
+                    .padding(6.dp)
             ) {
                 Image(
                     bitmap = shown,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(6.dp)
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxSize()
                 )
+                if (mode == ToolMode.Crop) {
+                    Canvas(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(current) {
+                                var dragMode = 0
+                                detectDragGestures(
+                                    onDragStart = { pos ->
+                                        val r = fitRect(size.width.toFloat(), size.height.toFloat(), current.width, current.height)
+                                        val th = 44.dp.toPx()
+                                        val c = crop
+                                        val xl = r.left + c.l * r.width
+                                        val xr = r.left + c.r * r.width
+                                        val yt = r.top + c.t * r.height
+                                        val yb = r.top + c.b * r.height
+                                        fun near(x: Float, y: Float): Boolean {
+                                            val dx = pos.x - x
+                                            val dy = pos.y - y
+                                            return dx * dx + dy * dy <= th * th
+                                        }
+                                        dragMode = when {
+                                            near(xl, yt) -> 1
+                                            near(xr, yt) -> 2
+                                            near(xl, yb) -> 3
+                                            near(xr, yb) -> 4
+                                            pos.x in xl..xr && pos.y in yt..yb -> 5
+                                            else -> 0
+                                        }
+                                    },
+                                    onDrag = { change, amount ->
+                                        if (dragMode != 0) {
+                                            change.consume()
+                                            val r = fitRect(size.width.toFloat(), size.height.toFloat(), current.width, current.height)
+                                            dragCrop(dragMode, amount.x / r.width, amount.y / r.height)
+                                        }
+                                    }
+                                )
+                            }
+                    ) {
+                        val r = fitRect(size.width, size.height, current.width, current.height)
+                        val c = crop
+                        val x0 = r.left + c.l * r.width
+                        val x1 = r.left + c.r * r.width
+                        val y0 = r.top + c.t * r.height
+                        val y1 = r.top + c.b * r.height
+                        val dim = Color.Black.copy(alpha = 0.55f)
+                        drawRect(dim, Offset(r.left, r.top), Size(r.width, y0 - r.top))
+                        drawRect(dim, Offset(r.left, y1), Size(r.width, r.bottom - y1))
+                        drawRect(dim, Offset(r.left, y0), Size(x0 - r.left, y1 - y0))
+                        drawRect(dim, Offset(x1, y0), Size(r.right - x1, y1 - y0))
+                        drawRect(Color.White, Offset(x0, y0), Size(x1 - x0, y1 - y0), style = Stroke(2.dp.toPx()))
+                        for (i in 1..2) {
+                            val gx = x0 + (x1 - x0) * i / 3f
+                            val gy = y0 + (y1 - y0) * i / 3f
+                            drawLine(Color.White.copy(alpha = 0.35f), Offset(gx, y0), Offset(gx, y1), strokeWidth = 1.dp.toPx())
+                            drawLine(Color.White.copy(alpha = 0.35f), Offset(x0, gy), Offset(x1, gy), strokeWidth = 1.dp.toPx())
+                        }
+                        listOf(Offset(x0, y0), Offset(x1, y0), Offset(x0, y1), Offset(x1, y1)).forEach {
+                            drawCircle(Color.White, radius = 8.dp.toPx(), center = it)
+                            drawCircle(Neon.Violet, radius = 5.dp.toPx(), center = it)
+                        }
+                    }
+                }
             }
 
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .glass(24.dp)
-                    .padding(vertical = 8.dp)
-            ) {
-                ToolButton(Icons.Filled.RotateLeft, s.rotateLeft, Modifier.weight(1f)) { addOp(EditOp.ROTATE_LEFT) }
-                ToolButton(Icons.Filled.RotateRight, s.rotateRight, Modifier.weight(1f)) { addOp(EditOp.ROTATE_RIGHT) }
-                ToolButton(Icons.Filled.Flip, s.flipH, Modifier.weight(1f)) { addOp(EditOp.FLIP_H) }
-                ToolButton(Icons.Filled.Flip, s.flipV, Modifier.weight(1f), 90f) { addOp(EditOp.FLIP_V) }
+            when (mode) {
+                ToolMode.None -> {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .glass(24.dp)
+                            .padding(vertical = 8.dp)
+                    ) {
+                        ToolButton(Icons.Filled.Crop, s.crop, Modifier.weight(1f)) {
+                            crop = FullCrop
+                            ratio = null
+                            mode = ToolMode.Crop
+                        }
+                        ToolButton(Icons.Filled.Tune, s.adjust, Modifier.weight(1f)) {
+                            tempAdjust = committedAdjust ?: ZeroAdjust
+                            mode = ToolMode.Adjust
+                        }
+                        ToolButton(Icons.Filled.RotateLeft, s.rotateLeft, Modifier.weight(1f)) { addOp(EditOp.RotateLeft) }
+                        ToolButton(Icons.Filled.RotateRight, s.rotateRight, Modifier.weight(1f)) { addOp(EditOp.RotateRight) }
+                        ToolButton(Icons.Filled.Flip, s.flipH, Modifier.weight(1f)) { addOp(EditOp.FlipH) }
+                        ToolButton(Icons.Filled.Flip, s.flipV, Modifier.weight(1f), 90f) { addOp(EditOp.FlipV) }
+                    }
+                }
+
+                ToolMode.Crop -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .glass(24.dp)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val presets = listOf<Pair<String, Float?>>(
+                                s.free to null,
+                                "1:1" to 1f,
+                                "4:3" to 4f / 3f,
+                                "3:4" to 3f / 4f,
+                                "16:9" to 16f / 9f,
+                                "9:16" to 9f / 16f
+                            )
+                            presets.forEach { (label, value) ->
+                                Chip(label, ratio == value) { setRatio(value) }
+                            }
+                        }
+                        ActionBar(s.cancel, s.apply, { mode = ToolMode.None }) {
+                            val c = crop
+                            val changed = c.l > 0.001f || c.t > 0.001f || c.r < 0.999f || c.b < 0.999f
+                            if (changed) addOp(EditOp.Crop(c.l, c.t, c.r, c.b))
+                            mode = ToolMode.None
+                        }
+                    }
+                }
+
+                ToolMode.Adjust -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .glass(24.dp)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        AdjustRow(s.brightness, tempAdjust.brightness) { tempAdjust = tempAdjust.copy(brightness = it) }
+                        AdjustRow(s.contrast, tempAdjust.contrast) { tempAdjust = tempAdjust.copy(contrast = it) }
+                        AdjustRow(s.saturation, tempAdjust.saturation) { tempAdjust = tempAdjust.copy(saturation = it) }
+                        AdjustRow(s.warmth, tempAdjust.warmth) { tempAdjust = tempAdjust.copy(warmth = it) }
+                        Spacer(Modifier.padding(top = 4.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PillButton(s.cancel, false, Modifier.weight(1f)) { mode = ToolMode.None }
+                            PillButton(s.reset, false, Modifier.weight(1f)) { tempAdjust = ZeroAdjust }
+                            PillButton(s.apply, true, Modifier.weight(1f)) {
+                                if (tempAdjust != (committedAdjust ?: ZeroAdjust)) addOp(tempAdjust)
+                                mode = ToolMode.None
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -301,12 +634,12 @@ private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, onCl
 }
 
 @Composable
-private fun SaveButton(label: String, saving: Boolean, onClick: () -> Unit) {
+private fun SaveButton(label: String, saving: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(Neon.Indigo, Neon.Violet, Neon.Blue)))
-            .clickable(enabled = !saving, onClick = onClick)
+            .clickable(enabled = enabled && !saving, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -343,8 +676,72 @@ private fun ToolButton(
             icon,
             contentDescription = null,
             tint = Neon.Blue,
-            modifier = Modifier.size(26.dp).rotate(rotation)
+            modifier = Modifier.size(24.dp).rotate(rotation)
         )
-        Text(label, color = Neon.Text, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
+        Text(label, color = Neon.Text, fontSize = 10.sp, maxLines = 2, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(if (selected) Neon.Violet.copy(alpha = 0.55f) else Color(0x22FFFFFF))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = Neon.Text, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun PillButton(label: String, primary: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .clip(CircleShape)
+            .background(
+                if (primary) Brush.horizontalGradient(listOf(Neon.Indigo, Neon.Violet, Neon.Blue))
+                else Brush.horizontalGradient(listOf(Color(0x22FFFFFF), Color(0x22FFFFFF)))
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun ActionBar(cancel: String, apply: String, onCancel: () -> Unit, onApply: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PillButton(cancel, false, Modifier.weight(1f), onCancel)
+        PillButton(apply, true, Modifier.weight(1f), onApply)
+    }
+}
+
+@Composable
+private fun AdjustRow(label: String, value: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Neon.Text, fontSize = 12.sp, modifier = Modifier.width(78.dp))
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.toInt()) },
+            valueRange = -100f..100f,
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(
+                thumbColor = Neon.Blue,
+                activeTrackColor = Neon.Violet,
+                inactiveTrackColor = Color(0x33FFFFFF)
+            )
+        )
+        Text(
+            "$value",
+            color = Neon.Muted,
+            fontSize = 12.sp,
+            modifier = Modifier.width(36.dp),
+            textAlign = TextAlign.End
+        )
     }
 }

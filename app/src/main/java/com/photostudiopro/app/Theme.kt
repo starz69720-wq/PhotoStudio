@@ -71,7 +71,17 @@ data class Strings(
     val rotateLeft: String,
     val rotateRight: String,
     val flipH: String,
-    val flipV: String
+    val flipV: String,
+    val crop: String,
+    val adjust: String,
+    val apply: String,
+    val cancel: String,
+    val reset: String,
+    val brightness: String,
+    val contrast: String,
+    val saturation: String,
+    val warmth: String,
+    val free: String
 )
 
 val FaStrings = Strings(
@@ -104,7 +114,17 @@ val FaStrings = Strings(
     rotateLeft = "چرخش چپ",
     rotateRight = "چرخش راست",
     flipH = "آینه افقی",
-    flipV = "آینه عمودی"
+    flipV = "آینه عمودی",
+    crop = "برش",
+    adjust = "تنظیمات",
+    apply = "اعمال",
+    cancel = "لغو",
+    reset = "بازنشانی",
+    brightness = "روشنایی",
+    contrast = "کنتراست",
+    saturation = "اشباع رنگ",
+    warmth = "دمای رنگ",
+    free = "آزاد"
 )
 
 val EnStrings = Strings(
@@ -137,5 +157,15 @@ val EnStrings = Strings(
     rotateLeft = "Rotate left",
     rotateRight = "Rotate right",
     flipH = "Flip horizontal",
-    flipV = "Flip vertical"
+    flipV = "Flip vertical",
+    crop = "Crop",
+    adjust = "Adjust",
+    apply = "Apply",
+    cancel = "Cancel",
+    reset = "Reset",
+    brightness = "Brightness",
+    contrast = "Contrast",
+    saturation = "Saturation",
+    warmth = "Warmth",
+    free = "Free"
 )
