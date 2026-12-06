@@ -1,0 +1,102 @@
+package com.photostudiopro.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** رنگ‌های نئونی آبی-بنفش برنامه */
+object Neon {
+    val Bg0 = Color(0xFF05051A)
+    val Bg1 = Color(0xFF0D0B3A)
+    val Indigo = Color(0xFF4F46E5)
+    val Violet = Color(0xFF8B5CF6)
+    val Lilac = Color(0xFF818CF8)
+    val Blue = Color(0xFF38BDF8)
+    val Pink = Color(0xFFEC4899)
+    val Gold = Color(0xFFFFC857)
+    val Text = Color(0xFFF5F3FF)
+    val Muted = Color(0xFFA9A6D6)
+}
+
+internal val NeonBorder = Brush.linearGradient(
+    listOf(Neon.Violet.copy(alpha = 0.8f), Neon.Blue.copy(alpha = 0.6f))
+)
+
+/** ظاهر شیشه‌ای تیره با لبهٔ نئونی */
+internal fun Modifier.glass(radius: Dp = 22.dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return this
+        .clip(shape)
+        .background(
+            Brush.linearGradient(listOf(Color(0x26A78BFA), Color(0x0F38BDF8))),
+            shape
+        )
+        .border(1.dp, NeonBorder, shape)
+}
+
+/** همهٔ متن‌های برنامه، به دو زبان. برای متن جدید، اینجا یک خط اضافه کن. */
+data class Strings(
+    val heroTitle: String,
+    val heroSub: String,
+    val start: String,
+    val filters: String,
+    val filtersSub: String,
+    val advanced: String,
+    val advancedSub: String,
+    val beauty: String,
+    val beautySub: String,
+    val templates: String,
+    val templatesSub: String,
+    val recent: String,
+    val seeAll: String,
+    val navHome: String,
+    val navProjects: String,
+    val navTools: String,
+    val navSettings: String
+)
+
+val FaStrings = Strings(
+    heroTitle = "خلق تصاویر شگفت‌انگیز",
+    heroSub = "با ابزارهای حرفه‌ای ویرایش عکس",
+    start = "شروع ویرایش",
+    filters = "فیلترها و افکت‌ها",
+    filtersSub = "تنوع بی‌نظیر افکت‌ها",
+    advanced = "تنظیمات پیشرفته",
+    advancedSub = "کنترل دقیق تصویر",
+    beauty = "زیبایی چهره",
+    beautySub = "روتوش و آرایش حرفه‌ای",
+    templates = "قالب و کلاژ",
+    templatesSub = "ساخت تصاویر خلاقانه",
+    recent = "آخرین پروژه‌ها",
+    seeAll = "مشاهده همه",
+    navHome = "خانه",
+    navProjects = "پروژه‌ها",
+    navTools = "ابزارها",
+    navSettings = "تنظیمات"
+)
+
+val EnStrings = Strings(
+    heroTitle = "Create stunning images",
+    heroSub = "With professional photo editing tools",
+    start = "Start Editing",
+    filters = "Filters & Effects",
+    filtersSub = "Endless effect variety",
+    advanced = "Advanced Settings",
+    advancedSub = "Precise image control",
+    beauty = "Face Beauty",
+    beautySub = "Pro retouch & makeup",
+    templates = "Templates & Collage",
+    templatesSub = "Build creative images",
+    recent = "Recent Projects",
+    seeAll = "See all",
+    navHome = "Home",
+    navProjects = "Projects",
+    navTools = "Tools",
+    navSettings = "Settings"
+)
