@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,11 +73,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Box(Modifier.fillMaxSize().background(Neon.Bg0)) {
-                    PhotoStudioRoot(
-                        savedLang = savedLang,
-                        onSaveLang = { prefs.edit().putString("lang", it).apply() }
-                    )
+                ProvideTextStyle(TextStyle(fontFamily = VazirFont)) {
+                    Box(Modifier.fillMaxSize().background(Neon.Bg0)) {
+                        PhotoStudioRoot(
+                            savedLang = savedLang,
+                            onSaveLang = { prefs.edit().putString("lang", it).apply() }
+                        )
+                    }
                 }
             }
         }

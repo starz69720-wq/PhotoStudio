@@ -98,13 +98,13 @@ fun StarSplash(
                 withStyle(SpanStyle(color = Color.White)) { append("Photo Studio ") }
                 withStyle(SpanStyle(color = Color(0xFFC77DFF))) { append("Pro") }
             },
-            TextStyle(fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            TextStyle(fontFamily = VazirFont, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         )
     }
     val tagLayout = remember(tm) {
         tm.measure(
             AnnotatedString("Edit  \u2022  Create  \u2022  Inspire"),
-            TextStyle(fontSize = 14.sp, color = Color(0xFFD8D4FF), letterSpacing = 1.5.sp)
+            TextStyle(fontFamily = VazirFont, fontSize = 14.sp, color = Color(0xFFD8D4FF), letterSpacing = 1.5.sp)
         )
     }
 
