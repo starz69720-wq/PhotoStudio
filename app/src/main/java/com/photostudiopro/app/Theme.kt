@@ -94,7 +94,16 @@ data class Strings(
     val filterTool: String,
     val strength: String,
     val compare: String,
-    val filterNames: List<String>
+    val filterNames: List<String>,
+    val textTool: String,
+    val addText: String,
+    val editText: String,
+    val delete: String,
+    val textHint: String,
+    val ok: String,
+    val size: String,
+    val bold: String,
+    val shadow: String
 )
 
 val FaStrings = Strings(
@@ -141,7 +150,16 @@ val FaStrings = Strings(
     filterTool = "فیلتر",
     strength = "شدت",
     compare = "نگه دارید: قبل",
-    filterNames = listOf("اصلی", "زنده", "گرم", "سرد", "سیاه‌وسفید", "قدیمی", "سینمایی", "HDR", "محو")
+    filterNames = listOf("اصلی", "زنده", "گرم", "سرد", "سیاه‌وسفید", "قدیمی", "سینمایی", "HDR", "محو"),
+    textTool = "متن",
+    addText = "افزودن متن",
+    editText = "ویرایش متن",
+    delete = "حذف",
+    textHint = "متن خود را بنویسید",
+    ok = "تأیید",
+    size = "اندازه",
+    bold = "ضخیم",
+    shadow = "سایه"
 )
 
 val EnStrings = Strings(
@@ -188,5 +206,14 @@ val EnStrings = Strings(
     filterTool = "Filter",
     strength = "Strength",
     compare = "Hold: before",
-    filterNames = listOf("Original", "Vivid", "Warm", "Cool", "B&W", "Vintage", "Cinematic", "HDR", "Fade")
+    filterNames = listOf("Original", "Vivid", "Warm", "Cool", "B&W", "Vintage", "Cinematic", "HDR", "Fade"),
+    textTool = "Text",
+    addText = "Add text",
+    editText = "Edit text",
+    delete = "Delete",
+    textHint = "Type your text",
+    ok = "OK",
+    size = "Size",
+    bold = "Bold",
+    shadow = "Shadow"
 )

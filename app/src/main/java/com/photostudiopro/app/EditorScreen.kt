@@ -24,6 +24,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,9 +52,13 @@ import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -74,6 +79,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,6 +98,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -117,6 +131,9 @@ sealed class EditOp {
 
     /** فیلتر آماده؛ id شمارهٔ فیلتر (۰ = بدون فیلتر) و strength بین ۰ تا ۱۰۰ */
     data class Filter(val id: Int, val strength: Int) : EditOp()
+
+    /** همهٔ متن‌های روی عکس (آخرین مورد همیشه وضعیت فعلی است) */
+    data class Texts(val items: List<TextItem>) : EditOp()
 }
 
 object ImageIO {
@@ -222,6 +239,7 @@ object ImageIO {
                 }
                 is EditOp.Adjust -> Unit
                 is EditOp.Filter -> Unit
+                is EditOp.Texts -> Unit
             }
         }
         flush()
@@ -371,7 +389,9 @@ object Filters {
     }
 }
 
-private enum class ToolMode { None, Crop, Adjust, Filter }
+private enum class ToolMode { None, Crop, Adjust, Filter, Text }
+
+private data class TextDialogState(val id: Int?, val initial: String)
 
 private data class CropRect(val l: Float, val t: Float, val r: Float, val b: Float)
 
@@ -393,6 +413,7 @@ private fun fitRect(boxW: Float, boxH: Float, iw: Int, ih: Int): Rect {
 fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val typefaces = remember { Typefaces.load(context) }
 
     var ops by remember { mutableStateOf(emptyList<EditOp>()) }
     var undone by remember { mutableStateOf(emptyList<EditOp>()) }
@@ -403,11 +424,19 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
     var tempAdjust by remember { mutableStateOf(ZeroAdjust) }
     var tempFilter by remember { mutableStateOf(FilterNone) }
     var showOriginal by remember { mutableStateOf(false) }
+    var texts by remember { mutableStateOf(emptyList<TextItem>()) }
+    var selectedId by remember { mutableStateOf<Int?>(null) }
+    var textDialog by remember { mutableStateOf<TextDialogState?>(null) }
+    var nextTextId by remember { mutableStateOf(1) }
 
     val current = remember(original, ops) { ImageIO.applyOps(original, ops) }
     val shown = remember(current) { current.asImageBitmap() }
     val committedAdjust = remember(ops) { ops.lastOrNull { it is EditOp.Adjust } as? EditOp.Adjust }
     val committedFilter = remember(ops) { ops.lastOrNull { it is EditOp.Filter } as? EditOp.Filter }
+    val committedTexts = remember(ops) {
+        (ops.lastOrNull { it is EditOp.Texts } as? EditOp.Texts)?.items ?: emptyList()
+    }
+    val shownTexts = if (mode == ToolMode.Text) texts else committedTexts
     val previewAdjust = if (mode == ToolMode.Adjust) tempAdjust else committedAdjust
     val previewFilter = if (mode == ToolMode.Filter) tempFilter else committedFilter
     val effectMatrix = remember(previewFilter, previewAdjust) {
@@ -436,10 +465,8 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
         saving = true
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                ImageIO.saveToGallery(
-                    context,
-                    ImageIO.applyColor(current, ImageIO.finalMatrix(committedFilter, committedAdjust))
-                )
+                val colored = ImageIO.applyColor(current, ImageIO.finalMatrix(committedFilter, committedAdjust))
+                ImageIO.saveToGallery(context, TextRenderer.renderOnto(colored, committedTexts, typefaces))
             }
             saving = false
             toast(if (ok) s.saved else s.saveFailed)
@@ -516,6 +543,25 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
         }
     }
 
+    textDialog?.let { d ->
+        TextInputDialog(
+            s = s,
+            initial = d.initial,
+            onDismiss = { textDialog = null },
+            onConfirm = { str ->
+                if (d.id == null) {
+                    val item = TextItem(nextTextId, str, 0.5f, 0.5f, 0.08f, 0f, 0xFFFFFFFF.toInt(), true, true)
+                    nextTextId += 1
+                    texts = texts + item
+                    selectedId = item.id
+                } else {
+                    texts = texts.map { if (it.id == d.id) it.copy(text = str) else it }
+                }
+                textDialog = null
+            }
+        )
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -555,6 +601,77 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                     colorFilter = colorFilter,
                     modifier = Modifier.fillMaxSize()
                 )
+                Canvas(
+                    Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (mode == ToolMode.Text) {
+                                Modifier
+                                    .pointerInput(current) {
+                                        detectTapGestures(onTap = { pos ->
+                                            val r = fitRect(size.width.toFloat(), size.height.toFloat(), current.width, current.height)
+                                            val ix = (pos.x - r.left) / r.width * current.width
+                                            val iy = (pos.y - r.top) / r.height * current.height
+                                            val pad = current.width * 0.03f
+                                            val hit = texts.lastOrNull { t ->
+                                                val (w, h) = TextRenderer.measure(t, current.width, typefaces)
+                                                val dx = ix - t.cx * current.width
+                                                val dy = iy - t.cy * current.height
+                                                val a = Math.toRadians(-t.rotation.toDouble())
+                                                val lx = dx * cos(a) - dy * sin(a)
+                                                val ly = dx * sin(a) + dy * cos(a)
+                                                abs(lx) <= w / 2 + pad && abs(ly) <= h / 2 + pad
+                                            }
+                                            selectedId = hit?.id
+                                        })
+                                    }
+                                    .pointerInput(current) {
+                                        detectTransformGestures { _, pan, zoom, rot ->
+                                            val id = selectedId
+                                            if (id != null) {
+                                                val r = fitRect(size.width.toFloat(), size.height.toFloat(), current.width, current.height)
+                                                texts = texts.map {
+                                                    if (it.id == id) {
+                                                        it.copy(
+                                                            cx = (it.cx + pan.x / r.width).coerceIn(0f, 1f),
+                                                            cy = (it.cy + pan.y / r.height).coerceIn(0f, 1f),
+                                                            size = (it.size * zoom).coerceIn(0.02f, 0.4f),
+                                                            rotation = it.rotation + rot
+                                                        )
+                                                    } else it
+                                                }
+                                            }
+                                        }
+                                    }
+                            } else Modifier
+                        )
+                ) {
+                    val r = fitRect(size.width, size.height, current.width, current.height)
+                    drawIntoCanvas { c ->
+                        val nc = c.nativeCanvas
+                        nc.save()
+                        nc.translate(r.left, r.top)
+                        nc.scale(r.width / current.width, r.height / current.height)
+                        TextRenderer.draw(nc, shownTexts, current.width, current.height, typefaces)
+                        nc.restore()
+                    }
+                    val sel = if (mode == ToolMode.Text) texts.firstOrNull { it.id == selectedId } else null
+                    if (sel != null) {
+                        val (w, h) = TextRenderer.measure(sel, current.width, typefaces)
+                        val k = r.width / current.width
+                        val cxv = r.left + sel.cx * r.width
+                        val cyv = r.top + sel.cy * r.height
+                        val padPx = 6.dp.toPx()
+                        rotateDraw(sel.rotation, pivot = Offset(cxv, cyv)) {
+                            drawRect(
+                                Color.White,
+                                Offset(cxv - w * k / 2 - padPx, cyv - h * k / 2 - padPx),
+                                Size(w * k + padPx * 2, h * k + padPx * 2),
+                                style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+                            )
+                        }
+                    }
+                }
                 if (hasEffect && mode != ToolMode.Crop) {
                     Row(
                         Modifier
@@ -665,6 +782,12 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                             tempFilter = committedFilter ?: FilterNone
                             mode = ToolMode.Filter
                         }
+                        ToolButton(Icons.Filled.TextFields, s.textTool, Modifier.width(72.dp)) {
+                            texts = committedTexts
+                            selectedId = null
+                            nextTextId = (committedTexts.maxOfOrNull { it.id } ?: 0) + 1
+                            mode = ToolMode.Text
+                        }
                         ToolButton(Icons.Filled.RotateLeft, s.rotateLeft, Modifier.width(72.dp)) { addOp(EditOp.RotateLeft) }
                         ToolButton(Icons.Filled.RotateRight, s.rotateRight, Modifier.width(72.dp)) { addOp(EditOp.RotateRight) }
                         ToolButton(Icons.Filled.Flip, s.flipH, Modifier.width(72.dp)) { addOp(EditOp.FlipH) }
@@ -704,6 +827,27 @@ fun EditorScreen(s: Strings, original: Bitmap, onBack: () -> Unit) {
                             mode = ToolMode.None
                         }
                     }
+                }
+
+                ToolMode.Text -> {
+                    TextPanel(
+                        s = s,
+                        selected = texts.firstOrNull { it.id == selectedId },
+                        onAdd = { textDialog = TextDialogState(null, "") },
+                        onEditText = {
+                            texts.firstOrNull { it.id == selectedId }?.let { textDialog = TextDialogState(it.id, it.text) }
+                        },
+                        onDelete = {
+                            texts = texts.filter { it.id != selectedId }
+                            selectedId = null
+                        },
+                        onChange = { upd -> texts = texts.map { if (it.id == upd.id) upd else it } },
+                        onCancel = { mode = ToolMode.None },
+                        onApply = {
+                            if (texts != committedTexts) addOp(EditOp.Texts(texts))
+                            mode = ToolMode.None
+                        }
+                    )
                 }
 
                 ToolMode.Filter -> {
@@ -850,13 +994,13 @@ private fun ActionBar(cancel: String, apply: String, onCancel: () -> Unit, onApp
 }
 
 @Composable
-private fun AdjustRow(label: String, value: Int, min: Float = -100f, onChange: (Int) -> Unit) {
+private fun AdjustRow(label: String, value: Int, min: Float = -100f, max: Float = 100f, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Neon.Text, fontSize = 12.sp, modifier = Modifier.width(78.dp))
         Slider(
             value = value.toFloat(),
             onValueChange = { onChange(it.toInt()) },
-            valueRange = min..100f,
+            valueRange = min..max,
             modifier = Modifier.weight(1f),
             colors = SliderDefaults.colors(
                 thumbColor = Neon.Blue,
@@ -955,4 +1099,109 @@ private fun FilterThumb(
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
+}
+
+@Composable
+private fun TextPanel(
+    s: Strings,
+    selected: TextItem?,
+    onAdd: () -> Unit,
+    onEditText: () -> Unit,
+    onDelete: () -> Unit,
+    onChange: (TextItem) -> Unit,
+    onCancel: () -> Unit,
+    onApply: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .glass(24.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(s.addText, true, Modifier.weight(1f), onAdd)
+            if (selected != null) {
+                PillButton(s.editText, false, Modifier.weight(1f), onEditText)
+                PillButton(s.delete, false, Modifier.weight(1f), onDelete)
+            }
+        }
+        if (selected != null) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextPalette.forEach { c ->
+                    val isSel = selected.color == c.toArgb()
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(c)
+                            .border(if (isSel) 3.dp else 1.dp, if (isSel) Neon.Blue else Color(0x66FFFFFF), CircleShape)
+                            .clickable { onChange(selected.copy(color = c.toArgb())) }
+                    )
+                }
+                Chip(s.bold, selected.bold) { onChange(selected.copy(bold = !selected.bold)) }
+                Chip(s.shadow, selected.shadow) { onChange(selected.copy(shadow = !selected.shadow)) }
+            }
+            AdjustRow(s.size, (selected.size * 100f).roundToInt(), 2f, 30f) {
+                onChange(selected.copy(size = it / 100f))
+            }
+        }
+        ActionBar(s.cancel, s.apply, onCancel, onApply)
+    }
+}
+
+@Composable
+private fun TextInputDialog(
+    s: Strings,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Neon.Bg1,
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                placeholder = { Text(s.textHint, color = Neon.Muted) },
+                textStyle = TextStyle(color = Neon.Text, fontSize = 16.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Neon.Text,
+                    unfocusedTextColor = Neon.Text,
+                    cursorColor = Neon.Blue,
+                    focusedBorderColor = Neon.Violet,
+                    unfocusedBorderColor = Neon.Muted
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Text(
+                s.ok,
+                color = Neon.Blue,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { if (value.isNotBlank()) onConfirm(value.trim()) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+        },
+        dismissButton = {
+            Text(
+                s.cancel,
+                color = Neon.Muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+        }
+    )
 }
